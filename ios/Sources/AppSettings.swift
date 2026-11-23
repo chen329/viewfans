@@ -100,6 +100,10 @@ struct ChangelogView: View {
     }
 
     static let entries: [Entry] = [
+        Entry(version: "1.0.0 beta", date: "2026-11-23", notes: [
+            "テスト運用版として公開",
+            "Web 版ビューワー(閲覧・ダウンロード・アップロード)",
+        ]),
         Entry(version: "0.7.0", date: "2026-11-23", notes: [
             "PIN による起動時ロック(求めるタイミングは設定 → ロックで変更)",
             "アプリのアイコン",

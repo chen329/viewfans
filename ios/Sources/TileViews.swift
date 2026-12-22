@@ -88,3 +88,18 @@ struct CompactLabelStyle: LabelStyle {
         }
     }
 }
+
+/// お気に入りの画像のマスの左下に出すハート。小さいマスでは出さない。
+struct FavoriteBadge: View {
+    let side: CGFloat
+
+    var body: some View {
+        if side >= 40 {
+            Image(systemName: "heart.fill")
+                .font(.system(size: max(10, min(side * 0.11, 20))))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .padding(max(3, side * 0.04))
+        }
+    }
+}

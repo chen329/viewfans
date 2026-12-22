@@ -37,6 +37,12 @@ header h1 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; text-align: c
 .selecting .tile.image .check { display: block; }
 .tile.selected .check { background: #3478f6; }
 .tile.selected::before { content: ""; position: absolute; inset: 0; z-index: 1; background: rgba(255,255,255,.15); }
+.tile.fav::after { content: "♥"; position: absolute; left: 5px; bottom: 3px; z-index: 2; color: #fff;
+                  font-size: clamp(10px, calc(40vw / var(--cols) / 5), 18px); text-shadow: 0 0 3px #000; }
+.tile.special { background: #1f1f1f; }
+.tile.special .icon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                      color: #888; font-size: clamp(14px, calc(100vw / var(--cols) / 4), 64px); }
+.v-tools { display: flex; align-items: center; gap: 8px; }
 #empty { text-align: center; color: #888; margin-top: 30vh; }
 #drop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
         background: rgba(20,60,120,.6); font-size: 24px; border: 3px dashed #8bf; }

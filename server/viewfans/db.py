@@ -89,6 +89,8 @@ def init(conn: sqlite3.Connection) -> None:
     _add_column(conn, "folders", "cover_crop_zoom REAL NOT NULL DEFAULT 1.0")
     _add_column(conn, "folders", "deleted_at TEXT")
     _add_column(conn, "items", "deleted_at TEXT")
+    _add_column(conn, "items", "favorited_at TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS items_favorite ON items(favorited_at) WHERE favorited_at IS NOT NULL")
     if _add_column(conn, "folders", "sort_mode TEXT NOT NULL DEFAULT 'name'"):
         # 初回だけ、全フォルダをファイル名順に並べ直す
         for r in conn.execute("SELECT id FROM folders").fetchall():
@@ -269,6 +271,40 @@ def expired(conn) -> tuple[list[int], list[int]]:
             [i["id"] for i in items if i["deleted_at"] < limit])
 
 
+# ---- お気に入り ----
+
+def set_favorite(conn, item_ids: list[int], favorite: bool) -> None:
+    if not item_ids:
+        return
+    marks = ",".join("?" * len(item_ids))
+    if favorite:
+        conn.execute(f"UPDATE items SET favorited_at = ? WHERE id IN ({marks}) AND favorited_at IS NULL", [now(), *item_ids])
+    else:
+        conn.execute(f"UPDATE items SET favorited_at = NULL WHERE id IN ({marks})", item_ids)
+
+
+# 削除されていない画像のうち、フォルダ(と親フォルダ)も削除されていないもの
+_FAVORITE_WHERE = """it.favorited_at IS NOT NULL AND it.deleted_at IS NULL AND f.deleted_at IS NULL
+                     AND (f.parent_id IS NULL OR f.parent_id NOT IN (SELECT id FROM folders WHERE deleted_at IS NOT NULL))"""
+
+
+def favorite_count(conn) -> int:
+    return conn.execute(
+        f"SELECT COUNT(*) FROM items it JOIN folders f ON f.id = it.folder_id WHERE {_FAVORITE_WHERE}").fetchone()[0]
+
+
+def favorites(conn, offset: int, limit: int):
+    """お気に入りに入れた画像。新しく入れたものが先。"""
+    return conn.execute(
+        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.original_name,
+                   im.width, im.height, im.ext, it.folder_id, f.name AS folder_name, 1 AS favorite
+            FROM items it JOIN folders f ON f.id = it.folder_id JOIN images im ON im.id = it.image_id
+            WHERE {_FAVORITE_WHERE}
+            ORDER BY it.favorited_at DESC, it.id DESC LIMIT ? OFFSET ?""",
+        (limit, offset),
+    ).fetchall()
+
+
 # ---- 移動 ----
 
 def move_items_to(conn, item_ids: list[int], dest: int) -> int:
@@ -285,7 +321,9 @@ def move_items_to(conn, item_ids: list[int], dest: int) -> int:
         dup = conn.execute("SELECT id, deleted_at FROM items WHERE folder_id = ? AND image_id = ?",
                            (dest, row["image_id"])).fetchone()
         if dup is not None:
-            conn.execute("UPDATE items SET deleted_at = NULL WHERE id = ?", (dup["id"],))
+            # 移動元のお気に入りは、移動先にある同じ画像へ引き継ぐ
+            conn.execute("UPDATE items SET deleted_at = NULL, favorited_at = COALESCE(favorited_at, ?) WHERE id = ?",
+                         (row["favorited_at"], dup["id"]))
             conn.execute("DELETE FROM items WHERE id = ?", (iid,))
         else:
             conn.execute("UPDATE items SET folder_id = ?, position = ? WHERE id = ?", (dest, pos, iid))

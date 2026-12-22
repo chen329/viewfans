@@ -80,6 +80,7 @@ struct FolderScreen: View {
     @State private var showNewFolder = false
     @State private var moveTarget: MoveTarget?
     @State private var trashCount = 0
+    @State private var favoriteCount = 0
     /// スワイプでまとめて選択: 起点の画像、選択するか外すか、始める前の選択
     @State private var swipe: (anchor: Int, select: Bool, base: Set<Int>)?
     @State private var swipeRejected = false
@@ -96,7 +97,8 @@ struct FolderScreen: View {
 
     private var tiles: [Tile] {
         let base = folders.map { Tile.folder($0) } + items.enumerated().map { Tile.image(index: $0.offset, item: $0.element) }
-        return folder == nil && loaded && errorText == nil ? base + [.trash(count: trashCount)] : base
+        return folder == nil && loaded && errorText == nil
+            ? base + [.favorites(count: favoriteCount), .trash(count: trashCount)] : base
     }
 
     var body: some View {
@@ -149,7 +151,9 @@ struct FolderScreen: View {
             ColumnStore.set(value, folder: folderID, landscape: landscape)
         }
         .fullScreenCover(item: $viewer) { target in
-            PhotoViewer(items: items, start: target.index)
+            PhotoViewer(items: items, start: target.index) { item, on in
+                setFavoriteLocally([item.id], on)
+            }
         }
         .sheet(isPresented: $showFolderSettings) {
             if let current {
@@ -224,6 +228,12 @@ struct FolderScreen: View {
                 }
                 .disabled(selected.isEmpty)
                 Spacer()
+                Button(selectionAllFavorite ? "お気に入りから外す" : "お気に入り",
+                       systemImage: selectionAllFavorite ? "heart.slash" : "heart") {
+                    Task { await setFavorite(Array(selected), !selectionAllFavorite) }
+                }
+                .disabled(selected.isEmpty)
+                Spacer()
                 Button("削除", systemImage: "trash", role: .destructive) {
                     deleteTarget = .items(Array(selected))
                 }
@@ -284,6 +294,12 @@ struct FolderScreen: View {
             .onDrag { startFolderDrag(f) }
             .onDrop(of: [.text], delegate: ReorderDropDelegate<Folder>(target: f, list: $folders, onEnter: activateFolderDrag, onDrop: { finishFolderDrag(activeToken) }))
             .contextMenu { folderMenu(f) }
+        case .favorites(let count):
+            NavigationLink(value: FavoritesRoute()) {
+                FavoritesTile(count: count, side: side)
+            }
+            .buttonStyle(.plain)
+            .disabled(selecting)
         case .trash(let count):
             NavigationLink(value: TrashRoute()) {
                 TrashTile(count: count, side: side)
@@ -293,6 +309,9 @@ struct FolderScreen: View {
         case .image(let index, let item):
             if selecting {
                 TileImage(imageId: item.imageId, side: side, crop: Crop(item))
+                    .overlay(alignment: .bottomLeading) {
+                        if item.isFavorite { FavoriteBadge(side: side) }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: max(14, min(side * 0.15, 28))))
@@ -308,6 +327,9 @@ struct FolderScreen: View {
                     }
             } else {
                 TileImage(imageId: item.imageId, side: side, crop: Crop(item))
+                    .overlay(alignment: .bottomLeading) {
+                        if item.isFavorite { FavoriteBadge(side: side) }
+                    }
                     // ドラッグ中は元の場所(置かれる場所)を空白にする
                     .opacity(draggingItem?.id == item.id ? 0 : 1)
                     .contentShape(Rectangle())
@@ -324,6 +346,11 @@ struct FolderScreen: View {
 
     @ViewBuilder
     private func imageMenu(_ item: Item) -> some View {
+        if item.isFavorite {
+            Button("お気に入りから外す", systemImage: "heart.slash") { Task { await setFavorite([item.id], false) } }
+        } else {
+            Button("お気に入りに追加", systemImage: "heart") { Task { await setFavorite([item.id], true) } }
+        }
         Button("表示位置を調整", systemImage: "crop") { cropTarget = .item(item) }
         if let fid = folderID {
             Button("このフォルダの表紙にする", systemImage: "photo.badge.checkmark") {
@@ -548,7 +575,10 @@ struct FolderScreen: View {
             }
             let newFolders = try await fs
             if newFolders != folders { folders = newFolders }
-            if folder == nil, let st = try? await API.shared.stats() { trashCount = st.trashItems }
+            if folder == nil, let st = try? await API.shared.stats() {
+                trashCount = st.trashItems
+                favoriteCount = st.favorites ?? 0
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -556,6 +586,25 @@ struct FolderScreen: View {
             errorText = error.localizedDescription
         }
         loaded = true
+    }
+
+    /// 選択中の画像がすべてお気に入りなら、下のボタンは「お気に入りから外す」になる
+    private var selectionAllFavorite: Bool {
+        !selected.isEmpty && items.filter { selected.contains($0.id) }.allSatisfy(\.isFavorite)
+    }
+
+    private func setFavorite(_ ids: [Int], _ on: Bool) async {
+        do {
+            try await API.shared.setFavorite(ids, on)
+            setFavoriteLocally(ids, on)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func setFavoriteLocally(_ ids: [Int], _ on: Bool) {
+        let set = Set(ids)
+        for i in items.indices where set.contains(items[i].id) { items[i].favorite = on }
     }
 
     private func patch(_ id: Int, _ body: [String: Any]) async {

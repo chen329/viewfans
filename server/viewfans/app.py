@@ -346,6 +346,7 @@ def stats(c=Depends(conn)):
         "items": c.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NULL").fetchone()[0],
         "folders": c.execute("SELECT COUNT(*) FROM folders WHERE deleted_at IS NULL").fetchone()[0],
         "trash_items": c.execute("SELECT COUNT(*) FROM items WHERE deleted_at IS NOT NULL").fetchone()[0],
+        "favorites": db.favorite_count(c),
         "originals_bytes": c.execute("SELECT COALESCE(SUM(bytes), 0) FROM images").fetchone()[0],
         "disk_total": usage.total,
         "disk_used": usage.used,
@@ -374,12 +375,38 @@ def list_items(
     total = c.execute("SELECT COUNT(*) FROM items WHERE folder_id = ? AND deleted_at IS NULL", (folder_id,)).fetchone()[0]
     rows = c.execute(
         """SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom,
-                  it.original_name, im.width, im.height, im.ext
+                  it.original_name, im.width, im.height, im.ext, it.favorited_at IS NOT NULL AS favorite
            FROM items it JOIN images im ON im.id = it.image_id
            WHERE it.folder_id = ? AND it.deleted_at IS NULL ORDER BY it.position LIMIT ? OFFSET ?""",
         (folder_id, limit, offset),
     ).fetchall()
-    return {"total": total, "offset": offset, "items": [dict(r) for r in rows]}
+    return {"total": total, "offset": offset, "items": [_item_dict(r) for r in rows]}
+
+
+def _item_dict(row) -> dict:
+    d = dict(row)
+    d["favorite"] = bool(d["favorite"])
+    return d
+
+
+# ---- お気に入り ----
+
+class FavoriteBody(BaseModel):
+    ids: list[int]
+    favorite: bool = True
+
+
+@app.post("/api/items/favorite", dependencies=[Depends(auth)])
+def favorite_items(body: FavoriteBody, c=Depends(conn)):
+    db.set_favorite(c, body.ids, body.favorite)
+    c.commit()
+    return {"ok": True}
+
+
+@app.get("/api/favorites", dependencies=[Depends(auth)])
+def list_favorites(offset: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=5000), c=Depends(conn)):
+    rows = db.favorites(c, offset, limit)
+    return {"total": db.favorite_count(c), "offset": offset, "items": [_item_dict(r) for r in rows]}
 
 
 def _image(c, image_id: int):

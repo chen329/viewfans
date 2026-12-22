@@ -45,6 +45,7 @@ struct RootView: View {
             FolderScreen(folder: nil)
                 .navigationDestination(for: Folder.self) { FolderScreen(folder: $0) }
                 .navigationDestination(for: TrashRoute.self) { _ in TrashScreen() }
+                .navigationDestination(for: FavoritesRoute.self) { _ in FavoritesScreen() }
         }
     }
 }

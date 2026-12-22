@@ -10,7 +10,7 @@ FastAPI + SQLite。`/` で Web 版(viewfans/web)を配信し、API は Authoriza
 | GET | /api/folders?parent_id= | フォルダ一覧(省略で最上位) |
 | GET | /api/folders/{id} | フォルダ情報 |
 | POST | /api/folders | フォルダ作成 `{"name": "...", "parent_id": null}`(2段まで) |
-| GET | /api/folders/{id}/items?offset=&limit= | フォルダ内の画像(並び順) |
+| GET | /api/folders/{id}/items?offset=&limit= | フォルダ内の画像(並び順、`favorite` つき) |
 | POST | /api/folders/{id}/items | 画像アップロード(multipart の `file`) |
 | GET | /api/images/{id}/thumb | サムネイル(長辺 600px の JPEG) |
 | GET | /api/images/{id}/medium | 中間サイズ(長辺 1600px、初回要求時に生成) |
@@ -30,7 +30,9 @@ FastAPI + SQLite。`/` で Web 版(viewfans/web)を配信し、API は Authoriza
 | POST | /api/logout | Web 版のログアウト |
 | GET | /api/items/{id}/download | 元画像を元のファイル名でダウンロード |
 | POST | /api/items/zip | 選択した画像を zip でダウンロード(フォーム `ids=1,2,3`、`name`) |
-| GET | /api/stats | 枚数・フォルダ数・ディスク使用量 |
+| GET | /api/stats | 枚数・フォルダ数・お気に入りの数・ディスク使用量 |
+| POST | /api/items/favorite | お気に入りに入れる・外す `{"ids": [...], "favorite": true}`(`false` で外す) |
+| GET | /api/favorites?offset=&limit= | お気に入りの画像(入れた日時の新しい順、`folder_id`・`folder_name` つき) |
 | POST | /api/folders/{id}/move | フォルダの並べ替え `{"to_index"}`(同じ階層は手動並びになる) |
 | POST | /api/folders/sort-children | フォルダの並びを名前順に戻す `{"parent_id": null, "mode": "name"}` |
 | PATCH | /api/folders/{id} | 名前変更 `{"name"}`、表紙設定 `{"cover_image_id"}`、表紙を自動に戻す `{"clear_cover": true}`、表紙の表示位置 `{"cover_crop_x", "cover_crop_y", "cover_crop_zoom"}` |

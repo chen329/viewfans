@@ -27,6 +27,13 @@ struct Item: Codable, Identifiable, Hashable {
     let width: Int
     let height: Int
     let ext: String
+    /// お気に入りに入れているか
+    var favorite: Bool?
+    /// お気に入りの一覧でだけ入る、元のフォルダ
+    var folderId: Int?
+    var folderName: String?
+
+    var isFavorite: Bool { favorite == true }
 }
 
 struct ItemsPage: Codable {
@@ -39,6 +46,8 @@ struct ItemsPage: Codable {
 enum Tile: Identifiable, Hashable {
     case folder(Folder)
     case image(index: Int, item: Item)
+    /// 最上位の最後に置く「お気に入り」
+    case favorites(count: Int)
     /// 最上位の最後に置く「最近削除した項目」
     case trash(count: Int)
 
@@ -46,12 +55,15 @@ enum Tile: Identifiable, Hashable {
         switch self {
         case .folder(let f): return "f\(f.id)"
         case .image(_, let it): return "i\(it.id)"
+        case .favorites: return "favorites"
         case .trash: return "trash"
         }
     }
 }
 
 struct TrashRoute: Hashable {}
+
+struct FavoritesRoute: Hashable {}
 
 struct TrashFolder: Codable, Identifiable, Hashable {
     let id: Int
@@ -82,6 +94,7 @@ struct ServerStats: Codable {
     let items: Int
     let folders: Int
     let trashItems: Int
+    let favorites: Int?
     let originalsBytes: Int64
     let diskTotal: Int64
     let diskUsed: Int64

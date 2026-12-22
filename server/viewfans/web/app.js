@@ -2,7 +2,8 @@
 // View Fans の Web 版(iPhone・PC 用の簡易ビューワー)。閲覧・ダウンロード・アップロード。
 
 const $ = (id) => document.getElementById(id);
-const state = { folder: null, folders: [], items: [], selecting: false, selected: new Set(), viewer: -1 };
+const state = { folder: null, folders: [], items: [], favorites: false, favoriteCount: 0,
+                selecting: false, selected: new Set(), viewer: -1 };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...opts });
@@ -42,30 +43,33 @@ $("logout").onclick = async () => {
   showLogin();
 };
 
-// ---- 画面の切り替え(#/ が最上位、#/f/<id> がフォルダ) ----
+// ---- 画面の切り替え(#/ が最上位、#/f/<id> がフォルダ、#/fav がお気に入り) ----
 
 window.addEventListener("hashchange", route);
 
 async function route() {
   const m = location.hash.match(/^#\/f\/(\d+)/);
   const id = m ? Number(m[1]) : null;
-  closeViewer();
+  const favorites = location.hash.startsWith("#/fav");
+  closeViewer(false);
   setSelecting(false);
   try {
-    const [folders, folder] = await Promise.all([
-      api("/api/folders" + (id ? `?parent_id=${id}` : "")),
+    const [folders, folder, stats] = await Promise.all([
+      favorites ? Promise.resolve([]) : api("/api/folders" + (id ? `?parent_id=${id}` : "")),
       id ? api(`/api/folders/${id}`) : Promise.resolve(null),
+      !id && !favorites ? api("/api/stats") : Promise.resolve(null),
     ]);
     let items = [];
-    if (id) {
+    const base = favorites ? "/api/favorites" : id ? `/api/folders/${id}/items` : null;
+    if (base) {
       for (let offset = 0; ; ) {
-        const page = await api(`/api/folders/${id}/items?offset=${offset}&limit=1000`);
+        const page = await api(`${base}?offset=${offset}&limit=1000`);
         items = items.concat(page.items);
         offset += page.items.length;
         if (!page.items.length || offset >= page.total) break;
       }
     }
-    Object.assign(state, { folder, folders, items });
+    Object.assign(state, { folder, folders, items, favorites, favoriteCount: stats ? stats.favorites : state.favoriteCount });
     $("login").hidden = true;
     $("app").hidden = false;
     render();
@@ -78,7 +82,7 @@ async function route() {
 
 function colsKey() {
   const orient = innerWidth > innerHeight ? "landscape" : "portrait";
-  return `cols.${state.folder ? state.folder.id : "root"}.${orient}`;
+  return `cols.${state.favorites ? "fav" : state.folder ? state.folder.id : "root"}.${orient}`;
 }
 function getCols() {
   const v = Number(localStorage.getItem(colsKey()));
@@ -132,8 +136,8 @@ function tileImg(imageId) {
 
 function render() {
   const f = state.folder;
-  $("title").textContent = f ? f.name : "View Fans";
-  $("back").style.visibility = f ? "visible" : "hidden";
+  $("title").textContent = state.favorites ? "お気に入り" : f ? f.name : "View Fans";
+  $("back").style.visibility = f || state.favorites ? "visible" : "hidden";
   $("upload-btn").hidden = !f;
   $("select-btn").hidden = !state.items.length;
   const grid = $("grid");
@@ -154,9 +158,17 @@ function render() {
     t.onclick = () => { if (!state.selecting) location.hash = `#/f/${sub.id}`; };
     grid.append(t);
   }
+  if (!f && !state.favorites) {
+    const t = document.createElement("div");
+    t.className = "tile special";
+    t.innerHTML = `<div class="icon">♡</div><div class="label"><b>お気に入り</b><span></span></div>`;
+    t.querySelector("span").textContent = `${state.favoriteCount} 枚`;
+    t.onclick = () => { location.hash = "#/fav"; };
+    grid.append(t);
+  }
   state.items.forEach((it, i) => {
     const t = document.createElement("div");
-    t.className = "tile image";
+    t.className = "tile image" + (it.favorite ? " fav" : "");
     t.dataset.item = it.id;
     const img = tileImg(it.image_id);
     placeImage(img, it.width, it.height, it.crop_x, it.crop_y, it.crop_zoom);
@@ -166,12 +178,13 @@ function render() {
     t.onclick = () => state.selecting ? toggle(it.id, t) : openViewer(i);
     grid.append(t);
   });
-  $("empty").hidden = state.folders.length + state.items.length > 0;
+  $("empty").textContent = state.favorites ? "お気に入りはありません" : "空のフォルダ";
+  $("empty").hidden = state.folders.length + state.items.length > 0 || (!f && !state.favorites);
   applyCols();
 }
 
 $("back").onclick = () => {
-  const p = state.folder && state.folder.parent_id;
+  const p = !state.favorites && state.folder && state.folder.parent_id;
   location.hash = p ? `#/f/${p}` : "#/";
 };
 
@@ -208,7 +221,7 @@ $("sel-download").onclick = () => {
   if (ids.length === 1) { location.href = `/api/items/${ids[0]}/download`; return; }
   const form = $("zip-form");
   form.elements.namedItem("ids").value = ids.join(",");
-  form.elements.namedItem("name").value = state.folder ? state.folder.name : "viewfans";
+  form.elements.namedItem("name").value = state.favorites ? "お気に入り" : state.folder ? state.folder.name : "viewfans";
   form.submit();
 };
 
@@ -274,6 +287,8 @@ function showViewer() {
   original.src = `/api/images/${it.image_id}/original`;
   $("v-count").textContent = `${state.viewer + 1} / ${state.items.length}`;
   $("v-download").href = `/api/items/${it.id}/download`;
+  $("v-fav").textContent = it.favorite ? "♥" : "♡";
+  $("v-fav").title = it.favorite ? "お気に入りから外す" : "お気に入りに追加";
   $("v-prev").disabled = state.viewer === 0;
   $("v-next").disabled = state.viewer === state.items.length - 1;
 }
@@ -283,12 +298,30 @@ function step(d) {
   state.viewer = n;
   showViewer();
 }
-function closeViewer() {
+async function toggleFavorite() {
+  const it = state.items[state.viewer];
+  if (!it) return;
+  const on = !it.favorite;
+  try {
+    await api("/api/items/favorite", { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ ids: [it.id], favorite: on }) });
+  } catch (err) { alert(err.message); return; }
+  it.favorite = on;
+  const tile = document.querySelector(`.tile.image[data-item="${it.id}"]`);
+  if (tile) tile.classList.toggle("fav", on);
+  showViewer();
+}
+$("v-fav").onclick = toggleFavorite;
+
+function closeViewer(allowReload = true) {
+  // お気に入りの一覧で外したものは、閉じたときに一覧から消す
+  const reload = allowReload && state.favorites && state.viewer >= 0 && state.items.some((it) => !it.favorite);
   state.viewer = -1;
   $("viewer").hidden = true;
   $("viewer-img").removeAttribute("src");
+  if (reload) route();
 }
-$("v-close").onclick = closeViewer;
+$("v-close").onclick = () => closeViewer();
 $("v-prev").onclick = () => step(-1);
 $("v-next").onclick = () => step(1);
 document.addEventListener("keydown", (e) => {
@@ -296,6 +329,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeViewer();
   if (e.key === "ArrowLeft") step(-1);
   if (e.key === "ArrowRight") step(1);
+  if (e.key === "f") toggleFavorite();
 });
 // スマホ: 左右のスワイプで前後、下スワイプで閉じる(拡大中は無視)
 let touch = null;

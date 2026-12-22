@@ -4,13 +4,35 @@ import UIKit
 /// 全画面の拡大表示。左右で前後、ダブルタップで拡大、下スワイプで閉じる、タップで操作ボタンの表示切り替え。
 struct PhotoViewer: View {
     let items: [Item]
+    /// お気に入りを切り替えたときに呼ぶ(一覧の表示を合わせるため)
+    var onFavorite: ((Item, Bool) -> Void)?
     @State private var index: Int
     @State private var showChrome = true
+    @State private var favorites: Set<Int>
+    @State private var favoriteError: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [Item], start: Int) {
+    init(items: [Item], start: Int, onFavorite: ((Item, Bool) -> Void)? = nil) {
         self.items = items
+        self.onFavorite = onFavorite
         _index = State(initialValue: start)
+        _favorites = State(initialValue: Set(items.filter(\.isFavorite).map(\.id)))
+    }
+
+    private func toggleFavorite() {
+        guard items.indices.contains(index) else { return }
+        let item = items[index]
+        let on = !favorites.contains(item.id)
+        if on { favorites.insert(item.id) } else { favorites.remove(item.id) }
+        Task {
+            do {
+                try await API.shared.setFavorite([item.id], on)
+                onFavorite?(item, on)
+            } catch {
+                if on { favorites.remove(item.id) } else { favorites.insert(item.id) }
+                favoriteError = error.localizedDescription
+            }
+        }
     }
 
     var body: some View {
@@ -42,12 +64,25 @@ struct PhotoViewer: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
+                    Button { toggleFavorite() } label: {
+                        let on = items.indices.contains(index) && favorites.contains(items[index].id)
+                        Image(systemName: on ? "heart.fill" : "heart")
+                            .font(.title3)
+                            .padding(12)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .tint(.white)
                 }
                 .padding()
                 .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: showChrome)
+        .alert("お気に入りを変更できませんでした", isPresented: Binding(get: { favoriteError != nil }, set: { if !$0 { favoriteError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(favoriteError ?? "")
+        }
         .statusBarHidden(!showChrome)
         .persistentSystemOverlays(showChrome ? .automatic : .hidden)
     }

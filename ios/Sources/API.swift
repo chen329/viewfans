@@ -206,6 +206,17 @@ final class API: @unchecked Sendable {
         try await get("/api/stats")
     }
 
+    func setFavorite(_ ids: [Int], _ favorite: Bool) async throws {
+        _ = try await send(try request("/api/items/favorite", method: "POST", json: ["ids": ids, "favorite": favorite]))
+    }
+
+    func favorites(offset: Int, limit: Int) async throws -> ItemsPage {
+        try await get("/api/favorites", query: [
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+    }
+
     func deleteItems(_ ids: [Int]) async throws {
         _ = try await send(try request("/api/items/delete", method: "POST", json: ["ids": ids]))
     }

@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const state = { folder: null, folders: [], items: [], favorites: false, favoriteCount: 0,
-                selecting: false, selected: new Set(), viewer: -1 };
+                stats: null, selecting: false, selected: new Set(), viewer: -1 };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...opts });
@@ -43,7 +43,7 @@ $("logout").onclick = async () => {
   showLogin();
 };
 
-// ---- 画面の切り替え(#/ が最上位、#/f/<id> がフォルダ、#/fav がお気に入り) ----
+// ---- 画面の切り替え(#/ が最上位、#/f/<id> がフォルダ、#/fav がお気に入り、#/stats/time|count が統計) ----
 
 window.addEventListener("hashchange", route);
 
@@ -51,8 +51,23 @@ async function route() {
   const m = location.hash.match(/^#\/f\/(\d+)/);
   const id = m ? Number(m[1]) : null;
   const favorites = location.hash.startsWith("#/fav");
+  const sm = location.hash.match(/^#\/stats(?:\/(time|count))?/);
   closeViewer(false);
   setSelecting(false);
+  if (sm) {
+    const kind = sm[1] || "time";
+    try {
+      const r = await api(`/api/ranking?kind=${kind}&limit=20`);
+      Object.assign(state, { folder: null, folders: [], items: r.items, favorites: false, stats: kind });
+      $("login").hidden = true;
+      $("app").hidden = false;
+      render();
+    } catch (err) {
+      if ($("login").hidden) alert(err.message);
+    }
+    return;
+  }
+  state.stats = null;
   try {
     const [folders, folder, stats] = await Promise.all([
       favorites ? Promise.resolve([]) : api("/api/folders" + (id ? `?parent_id=${id}` : "")),
@@ -136,6 +151,12 @@ function tileImg(imageId) {
 
 function render() {
   const f = state.folder;
+  document.body.classList.toggle("stats-mode", !!state.stats);
+  $("stats-tabs").hidden = !state.stats;
+  $("stats").hidden = !state.stats;
+  $("grid").hidden = !!state.stats;
+  $("stats-btn").hidden = !!(f || state.favorites || state.stats);
+  if (state.stats) { renderStats(); return; }
   $("title").textContent = state.favorites ? "お気に入り" : f ? f.name : "View Fans";
   $("back").style.visibility = f || state.favorites ? "visible" : "hidden";
   $("upload-btn").hidden = !f;
@@ -183,7 +204,60 @@ function render() {
   applyCols();
 }
 
+// ---- 統計(閲覧時間・開いた回数の上位20件) ----
+
+function duration(sec) {
+  const t = Math.round(sec), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  return h ? `${h}時間${m}分` : m ? `${m}分${s}秒` : `${s}秒`;
+}
+
+function renderStats() {
+  $("title").textContent = "統計";
+  $("back").style.visibility = "visible";
+  $("upload-btn").hidden = true;
+  $("select-btn").hidden = true;
+  $("empty").hidden = true;
+  document.querySelectorAll("#stats-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.stats));
+  const list = $("stats");
+  list.replaceChildren();
+  if (!state.items.length) {
+    $("empty").textContent = "まだ記録がありません";
+    $("empty").hidden = false;
+  }
+  state.items.forEach((it, i) => {
+    const row = document.createElement("div");
+    row.className = "rank";
+    const no = document.createElement("span");
+    no.className = "no" + (i < 3 ? " top" : "");
+    no.textContent = i + 1;
+    const thumb = document.createElement("div");
+    thumb.className = "tile";
+    const img = tileImg(it.image_id);
+    placeImage(img, it.width, it.height, it.crop_x, it.crop_y, it.crop_zoom);
+    thumb.append(img);
+    const name = document.createElement("div");
+    name.className = "name";
+    name.innerHTML = "<b></b><span></span>";
+    name.querySelector("b").textContent = it.original_name || "名前なし";
+    name.querySelector("span").textContent = it.folder_name || "";
+    const val = document.createElement("div");
+    val.className = "val";
+    val.innerHTML = "<b></b><span></span>";
+    const time = duration(it.view_seconds), count = `${it.view_count} 回`;
+    val.querySelector("b").textContent = state.stats === "time" ? time : count;
+    val.querySelector("span").textContent = state.stats === "time" ? count : time;
+    row.append(no, thumb, name, val);
+    row.onclick = () => openViewer(i);
+    list.append(row);
+  });
+}
+document.querySelectorAll("#stats-tabs button").forEach((b) => {
+  b.onclick = () => { location.hash = `#/stats/${b.dataset.kind}`; };
+});
+$("stats-btn").onclick = () => { location.hash = "#/stats/time"; };
+
 $("back").onclick = () => {
+  if (state.stats) { location.hash = "#/"; return; }
   const p = !state.favorites && state.folder && state.folder.parent_id;
   location.hash = p ? `#/f/${p}` : "#/";
 };
@@ -270,6 +344,75 @@ async function upload(files) {
   if (state.folder && state.folder.id === fid) route();
 }
 
+// ---- 閲覧の記録(拡大表示で見た回数と時間。1秒未満は数えず、1回30分まで) ----
+
+const views = {
+  item: null, started: 0, acc: 0,
+  pending: JSON.parse(localStorage.getItem("views.pending") || "{}"),
+  outgoing: JSON.parse(localStorage.getItem("views.outgoing") || "null"),
+  sending: false,
+  save() {
+    localStorage.setItem("views.pending", JSON.stringify(this.pending));
+    if (this.outgoing) localStorage.setItem("views.outgoing", JSON.stringify(this.outgoing));
+    else localStorage.removeItem("views.outgoing");
+  },
+  begin(id) {
+    this.end();
+    this.item = id;
+    this.acc = 0;
+    this.started = document.visibilityState === "visible" ? Date.now() : 0;
+  },
+  pause() {
+    if (this.started) { this.acc += (Date.now() - this.started) / 1000; this.started = 0; }
+  },
+  resume() {
+    if (this.item !== null && !this.started && document.visibilityState === "visible") this.started = Date.now();
+  },
+  end() {
+    this.pause();
+    if (this.item === null) return;
+    const sec = Math.min(this.acc, 1800), id = this.item;
+    this.item = null;
+    this.acc = 0;
+    if (sec < 1) return;
+    const e = this.pending[id] || { count: 0, seconds: 0 };
+    e.count += 1;
+    e.seconds += sec;
+    this.pending[id] = e;
+    this.save();
+  },
+  async flush(keepalive = false) {
+    if (this.sending) return;
+    this.sending = true;
+    try {
+      for (;;) {
+        if (!this.outgoing) {
+          const ids = Object.keys(this.pending);
+          if (!ids.length) return;
+          this.outgoing = { batch_id: crypto.randomUUID(),
+                            views: ids.map((id) => ({ id: Number(id), ...this.pending[id] })) };
+          this.pending = {};
+          this.save();
+        }
+        const res = await fetch("/api/items/views", { method: "POST", credentials: "same-origin", keepalive,
+                                                      headers: { "Content-Type": "application/json" },
+                                                      body: JSON.stringify(this.outgoing) });
+        if (!res.ok) return;  // 送れなかった束は同じ ID のまま次の機会に再送する
+        this.outgoing = null;
+        this.save();
+      }
+    } catch (_) {
+      // 通信できないときは次の機会に再送する
+    } finally {
+      this.sending = false;
+    }
+  },
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") views.resume();
+  else { views.pause(); views.flush(true); }
+});
+
 // ---- 拡大表示 ----
 
 function openViewer(i) {
@@ -280,6 +423,7 @@ function openViewer(i) {
 function showViewer() {
   const it = state.items[state.viewer];
   if (!it) return;
+  if (views.item !== it.id) views.begin(it.id);
   const img = $("viewer-img");
   img.src = `/api/images/${it.image_id}/medium`;
   const original = new Image();
@@ -315,11 +459,14 @@ $("v-fav").onclick = toggleFavorite;
 
 function closeViewer(allowReload = true) {
   // お気に入りの一覧で外したものは、閉じたときに一覧から消す
-  const reload = allowReload && state.favorites && state.viewer >= 0 && state.items.some((it) => !it.favorite);
+  const reload = allowReload && state.viewer >= 0
+    && ((state.favorites && state.items.some((it) => !it.favorite)) || state.stats);
+  const wasOpen = state.viewer >= 0;
+  views.end();
   state.viewer = -1;
   $("viewer").hidden = true;
   $("viewer-img").removeAttribute("src");
-  if (reload) route();
+  if (wasOpen) views.flush().then(() => { if (reload) route(); });
 }
 $("v-close").onclick = () => closeViewer();
 $("v-prev").onclick = () => step(-1);
@@ -345,4 +492,5 @@ $("viewer").addEventListener("touchend", (e) => {
   else if (dy > 80 && dy > Math.abs(dx)) closeViewer();
 });
 
+views.flush();
 route();

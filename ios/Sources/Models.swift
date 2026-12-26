@@ -32,6 +32,9 @@ struct Item: Codable, Identifiable, Hashable {
     /// お気に入りの一覧でだけ入る、元のフォルダ
     var folderId: Int?
     var folderName: String?
+    /// 統計の画面でだけ入る、開いた回数と閲覧時間(秒)
+    var viewCount: Int?
+    var viewSeconds: Double?
 
     var isFavorite: Bool { favorite == true }
 }

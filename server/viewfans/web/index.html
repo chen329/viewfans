@@ -31,6 +31,7 @@
         <input id="cols" type="range" min="1" max="20" step="1">
         <button id="cols-plus" class="icon">＋</button>
       </label>
+      <button id="stats-btn" title="統計">統計</button>
       <button id="upload-btn" title="アップロード">アップロード</button>
       <button id="select-btn">選択</button>
       <button id="logout" title="ログアウト">ログアウト</button>
@@ -43,7 +44,12 @@
     <button id="sel-done">完了</button>
   </div>
   <div id="progress" hidden><div id="progress-bar"></div><span id="progress-text"></span></div>
+  <div id="stats-tabs" hidden>
+    <button data-kind="time">閲覧時間</button>
+    <button data-kind="count">開いた回数</button>
+  </div>
   <main id="grid"></main>
+  <main id="stats" hidden></main>
   <p id="empty" hidden>空のフォルダ</p>
   <input id="file" type="file" accept="image/*" multiple hidden>
   <div id="drop" hidden>ここにドロップしてアップロード</div>

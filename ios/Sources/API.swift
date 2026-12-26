@@ -217,6 +217,28 @@ final class API: @unchecked Sendable {
         ])
     }
 
+    /// 閲覧の記録を送る。同じ batchId は二重に足されない(送れなかったときの再送用)。
+    func sendViews(batchId: String, views: [(id: Int, count: Int, seconds: Double)]) async throws {
+        let body: [String: Any] = [
+            "batch_id": batchId,
+            "views": views.map { ["id": $0.id, "count": $0.count, "seconds": $0.seconds] as [String: Any] },
+        ]
+        _ = try await send(try request("/api/items/views", method: "POST", json: body))
+    }
+
+    private struct RankingResponse: Decodable {
+        let items: [Item]
+    }
+
+    /// kind: "time"(閲覧時間)か "count"(開いた回数)
+    func ranking(kind: String, limit: Int = 20) async throws -> [Item] {
+        let r: RankingResponse = try await get("/api/ranking", query: [
+            URLQueryItem(name: "kind", value: kind),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+        return r.items
+    }
+
     func deleteItems(_ ids: [Int]) async throws {
         _ = try await send(try request("/api/items/delete", method: "POST", json: ["ids": ids]))
     }

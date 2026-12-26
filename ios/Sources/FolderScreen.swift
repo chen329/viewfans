@@ -81,6 +81,8 @@ struct FolderScreen: View {
     @State private var moveTarget: MoveTarget?
     @State private var trashCount = 0
     @State private var favoriteCount = 0
+    @State private var showSlideshow = false
+    @State private var showStats = false
     /// スワイプでまとめて選択: 起点の画像、選択するか外すか、始める前の選択
     @State private var swipe: (anchor: Int, select: Bool, base: Set<Int>)?
     @State private var swipeRejected = false
@@ -155,6 +157,8 @@ struct FolderScreen: View {
                 setFavoriteLocally([item.id], on)
             }
         }
+        .slideshow(isPresented: $showSlideshow, items: items)
+        .navigationDestination(isPresented: $showStats) { StatsScreen() }
         .sheet(isPresented: $showFolderSettings) {
             if let current {
                 NavigationStack {
@@ -254,6 +258,7 @@ struct FolderScreen: View {
                     }
                     if !items.isEmpty {
                         Button("選択", systemImage: "checkmark.circle") { selecting = true }
+                        Button("スライドショー", systemImage: "play.rectangle") { showSlideshow = true }
                     }
                     if current?.sortMode == "manual" {
                         Button("画像をファイル名順に並べ直す", systemImage: "textformat.123") { Task { await sortByName() } }
@@ -264,6 +269,7 @@ struct FolderScreen: View {
                     if folder != nil {
                         Button("フォルダの設定", systemImage: "folder.badge.gearshape") { showFolderSettings = true }
                     } else {
+                        Button("統計", systemImage: "chart.bar") { showStats = true }
                         Button("設定", systemImage: "gearshape") { showConnection = true }
                     }
                     Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load() } }

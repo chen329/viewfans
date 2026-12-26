@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 全画面の拡大表示。左右で前後、ダブルタップで拡大、下スワイプで閉じる、タップで操作ボタンの表示切り替え。
+/// 表示している間は閲覧の記録(開いた回数・閲覧時間)を取る。
 struct PhotoViewer: View {
     let items: [Item]
     /// お気に入りを切り替えたときに呼ぶ(一覧の表示を合わせるため)
@@ -10,6 +11,9 @@ struct PhotoViewer: View {
     @State private var showChrome = true
     @State private var favorites: Set<Int>
     @State private var favoriteError: String?
+    @State private var showSlideshow = false
+    @State private var slideshowPlaying = false
+    @State private var lock = AppLock.shared
     @Environment(\.dismiss) private var dismiss
 
     init(items: [Item], start: Int, onFavorite: ((Item, Bool) -> Void)? = nil) {
@@ -58,6 +62,15 @@ struct PhotoViewer: View {
                     }
                     .tint(.white)
                     Spacer()
+                    if items.count > 1 {
+                        Button { showSlideshow = true } label: {
+                            Image(systemName: "play.fill")
+                                .font(.title3)
+                                .padding(12)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .tint(.white)
+                    }
                     Text("\(index + 1) / \(items.count)")
                         .font(.footnote)
                         .monospacedDigit()
@@ -85,6 +98,31 @@ struct PhotoViewer: View {
         }
         .statusBarHidden(!showChrome)
         .persistentSystemOverlays(showChrome ? .automatic : .hidden)
+        // ここから再生。スライドショーで表示した分は閲覧の記録に数えない
+        .slideshow(isPresented: $showSlideshow, items: items, start: { index },
+                   onPlaying: { on in
+                       slideshowPlaying = on
+                       track()
+                   }, onClose: { last in index = last })
+        .onAppear { track() }
+        .onChange(of: index) { _, _ in track() }
+        .onChange(of: showSlideshow) { _, _ in track() }
+        .onChange(of: lock.locked) { _, locked in
+            if locked { ViewStats.shared.pause() } else { ViewStats.shared.resume() }
+        }
+        .onDisappear {
+            ViewStats.shared.end()
+            Task { await ViewStats.shared.flush() }
+        }
+    }
+
+    /// 表示中の画像の計測を始める(設定シートやスライドショーを出している間は止める)。
+    private func track() {
+        guard items.indices.contains(index), !showSlideshow, !slideshowPlaying else {
+            ViewStats.shared.end()
+            return
+        }
+        ViewStats.shared.begin(items[index].id)
     }
 }
 

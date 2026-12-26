@@ -32,6 +32,8 @@ FastAPI + SQLite。`/` で Web 版(viewfans/web)を配信し、API は Authoriza
 | POST | /api/items/zip | 選択した画像を zip でダウンロード(フォーム `ids=1,2,3`、`name`) |
 | GET | /api/stats | 枚数・フォルダ数・お気に入りの数・ディスク使用量 |
 | POST | /api/items/favorite | お気に入りに入れる・外す `{"ids": [...], "favorite": true}`(`false` で外す) |
+| POST | /api/items/views | 閲覧の記録を足す `{"batch_id": "<UUID>", "views": [{"id", "count", "seconds"}]}`(同じ batch_id は1回だけ。1回あたり30分まで) |
+| GET | /api/ranking?kind=time\|count&limit=20 | 閲覧時間(time)・開いた回数(count)の多い順(削除済みを除く、`view_count`・`view_seconds`・`folder_id`・`folder_name` つき) |
 | GET | /api/favorites?offset=&limit= | お気に入りの画像(入れた日時の新しい順、`folder_id`・`folder_name` つき) |
 | POST | /api/folders/{id}/move | フォルダの並べ替え `{"to_index"}`(同じ階層は手動並びになる) |
 | POST | /api/folders/sort-children | フォルダの並びを名前順に戻す `{"parent_id": null, "mode": "name"}` |

@@ -91,6 +91,10 @@ def init(conn: sqlite3.Connection) -> None:
     _add_column(conn, "items", "deleted_at TEXT")
     _add_column(conn, "items", "favorited_at TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS items_favorite ON items(favorited_at) WHERE favorited_at IS NOT NULL")
+    _add_column(conn, "items", "view_count INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "items", "view_seconds REAL NOT NULL DEFAULT 0")
+    # 閲覧記録の送信済みの束。再送で二重に足さないために使う
+    conn.execute("CREATE TABLE IF NOT EXISTS view_batches (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
     if _add_column(conn, "folders", "sort_mode TEXT NOT NULL DEFAULT 'name'"):
         # 初回だけ、全フォルダをファイル名順に並べ直す
         for r in conn.execute("SELECT id FROM folders").fetchall():
@@ -305,6 +309,49 @@ def favorites(conn, offset: int, limit: int):
     ).fetchall()
 
 
+# ---- 統計(閲覧回数・閲覧時間) ----
+
+VIEW_MAX_SECONDS = 30 * 60  # 1回あたりの上限(開いたまま放置した分を数えない)
+
+
+def add_views(conn, batch_id: str, views: list[tuple[int, int, float]]) -> bool:
+    """(項目 ID, 回数, 秒数) を足す。同じ batch_id は1回だけ足す。足したら True。"""
+    try:
+        conn.execute("INSERT INTO view_batches(id, created_at) VALUES (?, ?)", (batch_id, now()))
+    except sqlite3.IntegrityError:
+        return False
+    for item_id, count, seconds in views:
+        count = max(0, int(count))
+        seconds = min(max(0.0, float(seconds)), count * VIEW_MAX_SECONDS)
+        if count == 0:
+            continue
+        conn.execute("UPDATE items SET view_count = view_count + ?, view_seconds = view_seconds + ? WHERE id = ?",
+                     (count, seconds, item_id))
+    # 古い束の記録は30日で消す
+    limit = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
+    conn.execute("DELETE FROM view_batches WHERE created_at < ?", (limit,))
+    return True
+
+
+_ALIVE_WHERE = """it.deleted_at IS NULL AND f.deleted_at IS NULL
+                  AND (f.parent_id IS NULL OR f.parent_id NOT IN (SELECT id FROM folders WHERE deleted_at IS NOT NULL))"""
+
+
+def ranking(conn, kind: str, limit: int):
+    """閲覧時間(time)か開いた回数(count)の多い順。削除済みは除く。"""
+    col = "it.view_seconds" if kind == "time" else "it.view_count"
+    other = "it.view_count" if kind == "time" else "it.view_seconds"
+    return conn.execute(
+        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.original_name,
+                   im.width, im.height, im.ext, it.folder_id, f.name AS folder_name,
+                   it.favorited_at IS NOT NULL AS favorite, it.view_count, it.view_seconds
+            FROM items it JOIN folders f ON f.id = it.folder_id JOIN images im ON im.id = it.image_id
+            WHERE {_ALIVE_WHERE} AND {col} > 0
+            ORDER BY {col} DESC, {other} DESC, it.id LIMIT ?""",
+        (limit,),
+    ).fetchall()
+
+
 # ---- 移動 ----
 
 def move_items_to(conn, item_ids: list[int], dest: int) -> int:
@@ -322,8 +369,10 @@ def move_items_to(conn, item_ids: list[int], dest: int) -> int:
                            (dest, row["image_id"])).fetchone()
         if dup is not None:
             # 移動元のお気に入りは、移動先にある同じ画像へ引き継ぐ
-            conn.execute("UPDATE items SET deleted_at = NULL, favorited_at = COALESCE(favorited_at, ?) WHERE id = ?",
-                         (row["favorited_at"], dup["id"]))
+            conn.execute(
+                """UPDATE items SET deleted_at = NULL, favorited_at = COALESCE(favorited_at, ?),
+                   view_count = view_count + ?, view_seconds = view_seconds + ? WHERE id = ?""",
+                (row["favorited_at"], row["view_count"], row["view_seconds"], dup["id"]))
             conn.execute("DELETE FROM items WHERE id = ?", (iid,))
         else:
             conn.execute("UPDATE items SET folder_id = ?, position = ? WHERE id = ?", (dest, pos, iid))

@@ -28,7 +28,10 @@ struct ViewFansApp: App {
                 }
             }
             .preferredColorScheme(.dark)
-            .task { await ImageStore.shared.trim() }
+            .task {
+                ViewStats.shared.start()
+                await ImageStore.shared.trim()
+            }
             .onChange(of: phase) { _, p in
                 if p == .background { lock.didEnterBackground() }
                 if p == .active { lock.didBecomeActive() }

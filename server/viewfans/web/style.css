@@ -42,6 +42,21 @@ header h1 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; text-align: c
 .tile.special { background: #1f1f1f; }
 .tile.special .icon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
                       color: #888; font-size: clamp(14px, calc(100vw / var(--cols) / 4), 64px); }
+#stats-tabs { display: flex; justify-content: center; gap: 6px; padding: 8px; }
+#stats-tabs button.on { background: #3478f6; }
+#stats { max-width: 760px; margin: 0 auto; }
+.rank { display: flex; align-items: center; gap: 12px; padding: 4px 12px; cursor: pointer; }
+.rank:hover { background: #111; }
+.rank .no { width: 2.2em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: #888; font-size: 18px; }
+.rank .no.top { color: #eee; }
+.rank .tile { width: 64px; flex: none; }
+.rank .name { flex: 1; min-width: 0; }
+.rank .name b, .rank .name span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank .name b { font-weight: 400; }
+.rank .name span, .rank .val span { color: #888; font-size: 12px; }
+.rank .val { text-align: right; font-variant-numeric: tabular-nums; }
+.rank .val b, .rank .val span { display: block; }
+.stats-mode .cols { display: none; }
 .v-tools { display: flex; align-items: center; gap: 8px; }
 #empty { text-align: center; color: #888; margin-top: 30vh; }
 #drop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;

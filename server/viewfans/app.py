@@ -409,6 +409,35 @@ def list_favorites(offset: int = Query(0, ge=0), limit: int = Query(500, ge=1, l
     return {"total": db.favorite_count(c), "offset": offset, "items": [_item_dict(r) for r in rows]}
 
 
+# ---- 統計 ----
+
+class ViewEntry(BaseModel):
+    id: int
+    count: int
+    seconds: float
+
+
+class ViewsBody(BaseModel):
+    batch_id: str
+    views: list[ViewEntry]
+
+
+@app.post("/api/items/views", dependencies=[Depends(auth)])
+def add_views(body: ViewsBody, c=Depends(conn)):
+    if not body.batch_id or len(body.batch_id) > 64:
+        raise HTTPException(400, "batch_id が正しくありません")
+    added = db.add_views(c, body.batch_id, [(v.id, v.count, v.seconds) for v in body.views])
+    c.commit()
+    return {"ok": True, "duplicate": not added}
+
+
+@app.get("/api/ranking", dependencies=[Depends(auth)])
+def get_ranking(kind: str = Query("time"), limit: int = Query(20, ge=1, le=100), c=Depends(conn)):
+    if kind not in ("time", "count"):
+        raise HTTPException(400, "kind は time か count です")
+    return {"kind": kind, "items": [_item_dict(r) for r in db.ranking(c, kind, limit)]}
+
+
 def _image(c, image_id: int):
     row = c.execute("SELECT * FROM images WHERE id = ?", (image_id,)).fetchone()
     if row is None:

@@ -21,6 +21,7 @@ struct FavoritesScreen: View {
     @State private var selected: Set<Int> = []
     /// 拡大表示の中で外したものは、閉じたときに一覧から消す
     @State private var dirty = false
+    @State private var showSlideshow = false
 
     var body: some View {
         GeometryReader { geo in
@@ -62,6 +63,7 @@ struct FavoritesScreen: View {
         }) { target in
             PhotoViewer(items: items, start: target.index) { _, _ in dirty = true }
         }
+        .slideshow(isPresented: $showSlideshow, items: items)
         .sheet(item: $cropTarget) { item in
             NavigationStack {
                 CropEditor(imageId: item.imageId, crop: Crop(item)) { crop in
@@ -105,6 +107,7 @@ struct FavoritesScreen: View {
                     Button("列数を変更", systemImage: "square.grid.3x3") { showColumns = true }
                     if !items.isEmpty {
                         Button("選択", systemImage: "checkmark.circle") { selecting = true }
+                        Button("スライドショー", systemImage: "play.rectangle") { showSlideshow = true }
                     }
                     Button("再読み込み", systemImage: "arrow.clockwise") { Task { await load() } }
                 } label: {

@@ -17,7 +17,7 @@ FastAPI + SQLite。`/` で Web 版(viewfans/web)を配信し、API は Authoriza
 | GET | /api/images/{id}/original | 元画像 |
 | DELETE | /api/folders/{id} | フォルダを子フォルダごと「最近削除した項目」へ |
 | POST | /api/folders/{id}/sort | 並び順の切り替え `{"mode": "name"}`(ファイル名順に並べ直す)/ `"manual"` |
-| PATCH | /api/items/{id} | 表示位置 `{"crop_x", "crop_y", "crop_zoom"}` |
+| PATCH | /api/items/{id} | 表示位置 `{"crop_x", "crop_y", "crop_zoom"}`、拡大表示での回転 `{"rotation"}`(度、360 で割った余りを保存) |
 | POST | /api/items/{id}/move | 並べ替え `{"to_index"}`(フォルダは手動並びになる) |
 | POST | /api/items/delete | 画像を「最近削除した項目」へ `{"ids": [...]}` |
 | GET | /api/trash | 最近削除した項目(30日を過ぎたものはこのとき完全に削除) |

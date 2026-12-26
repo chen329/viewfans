@@ -162,6 +162,11 @@ final class API: @unchecked Sendable {
                                        json: ["crop_x": crop.x, "crop_y": crop.y, "crop_zoom": crop.zoom]))
     }
 
+    /// 拡大表示での回転(度)を保存する。
+    func patchItemRotation(_ id: Int, degrees: Double) async throws {
+        _ = try await send(try request("/api/items/\(id)", method: "PATCH", json: ["rotation": degrees]))
+    }
+
     func moveItem(_ id: Int, toIndex: Int) async throws -> Folder {
         let data = try await send(try request("/api/items/\(id)/move", method: "POST", json: ["to_index": toIndex]))
         return try decoder.decode(Folder.self, from: data)

@@ -82,6 +82,7 @@ struct FolderScreen: View {
     @State private var trashCount = 0
     @State private var favoriteCount = 0
     @State private var showSlideshow = false
+    @State private var saveState: PhotoSaver.State?
     @State private var showStats = false
     /// スワイプでまとめて選択: 起点の画像、選択するか外すか、始める前の選択
     @State private var swipe: (anchor: Int, select: Bool, base: Set<Int>)?
@@ -153,11 +154,16 @@ struct FolderScreen: View {
             ColumnStore.set(value, folder: folderID, landscape: landscape)
         }
         .fullScreenCover(item: $viewer) { target in
-            PhotoViewer(items: items, start: target.index) { item, on in
+            PhotoViewer(items: items, start: target.index, onFavorite: { item, on in
                 setFavoriteLocally([item.id], on)
-            }
+            }, onRotation: { item, deg in
+                if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].rotation = deg }
+            })
         }
-        .slideshow(isPresented: $showSlideshow, items: items)
+        .slideshow(isPresented: $showSlideshow, items: items, onRotation: { item, deg in
+            if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].rotation = deg }
+        })
+        .overlay(alignment: .bottom) { SaveToast(state: saveState) }
         .navigationDestination(isPresented: $showStats) { StatsScreen() }
         .sheet(isPresented: $showFolderSettings) {
             if let current {
@@ -231,6 +237,11 @@ struct FolderScreen: View {
                     moveTarget = .items(items.filter { selected.contains($0.id) }.map(\.id))
                 }
                 .disabled(selected.isEmpty)
+                Spacer()
+                Button("保存", systemImage: "square.and.arrow.down") {
+                    saveToPhotos(items.filter { selected.contains($0.id) })
+                }
+                .disabled(selected.isEmpty || saveState == .saving)
                 Spacer()
                 Button(selectionAllFavorite ? "お気に入りから外す" : "お気に入り",
                        systemImage: selectionAllFavorite ? "heart.slash" : "heart") {
@@ -357,6 +368,7 @@ struct FolderScreen: View {
         } else {
             Button("お気に入りに追加", systemImage: "heart") { Task { await setFavorite([item.id], true) } }
         }
+        Button("写真に保存", systemImage: "square.and.arrow.down") { saveToPhotos([item]) }
         Button("表示位置を調整", systemImage: "crop") { cropTarget = .item(item) }
         if let fid = folderID {
             Button("このフォルダの表紙にする", systemImage: "photo.badge.checkmark") {
@@ -605,6 +617,16 @@ struct FolderScreen: View {
             setFavoriteLocally(ids, on)
         } catch {
             errorText = error.localizedDescription
+        }
+    }
+
+    private func saveToPhotos(_ list: [Item]) {
+        guard !list.isEmpty else { return }
+        saveState = .saving
+        Task {
+            saveState = await PhotoSaver.save(list)
+            try? await Task.sleep(for: .seconds(2))
+            saveState = nil
         }
     }
 

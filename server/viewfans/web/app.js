@@ -425,6 +425,7 @@ function showViewer() {
   if (!it) return;
   if (views.item !== it.id) views.begin(it.id);
   const img = $("viewer-img");
+  resetTransform(it.rotation || 0);
   img.src = `/api/images/${it.image_id}/medium`;
   const original = new Image();
   original.onload = () => { if (state.items[state.viewer] === it) img.src = original.src; };
@@ -477,20 +478,172 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") step(-1);
   if (e.key === "ArrowRight") step(1);
   if (e.key === "f") toggleFavorite();
+  if (e.key === "r") setRotation(tf.r + 90);
+  if (e.key === "R") setRotation(tf.r - 90);
+  if (e.key === "0") { const hadRot = tf.r !== 0; resetTransform(0); if (hadRot) { showAngle(); saveRotation(); } }
 });
-// スマホ: 左右のスワイプで前後、下スワイプで閉じる(拡大中は無視)
-let touch = null;
-$("viewer").addEventListener("touchstart", (e) => {
-  touch = e.touches.length === 1 && (!visualViewport || visualViewport.scale <= 1.01)
-    ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
-}, { passive: true });
-$("viewer").addEventListener("touchend", (e) => {
-  if (!touch) return;
-  const dx = e.changedTouches[0].clientX - touch.x, dy = e.changedTouches[0].clientY - touch.y;
-  touch = null;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
-  else if (dy > 80 && dy > Math.abs(dx)) closeViewer();
+// ---- 拡大表示の自由操作(拡大・移動・回転) ----
+// スマホ・タブレット: 2本指で拡大・移動・回転、1本指で移動(拡大・回転していないときは左右で前後、下で閉じる)
+// PC: ホイールで拡大、Shift+ホイールで回転、ドラッグで移動、R / Shift+R で 90 度回転、0 で元に戻す
+// どちらも: ダブルクリック(ダブルタップ)で、回転・拡大しているときは元に戻し、していなければ 2.5 倍に拡大
+// 回転は 0・90・180・270 度の近くで吸い付き、画像ごとにサーバーへ保存する
+
+const tf = { s: 1, x: 0, y: 0, r: 0 };
+let angleTimer = null, rotSaveTimer = null;
+
+function normDeg(d) {
+  const near = Math.round(d / 90) * 90;
+  if (Math.abs(d - near) < 5) d = near;
+  d = ((d % 360) + 360) % 360;
+  return d >= 359.995 ? 0 : Math.round(d * 100) / 100;
+}
+function transformed() { return tf.s > 1.01 || tf.r !== 0; }
+
+/// 回した外接の大きさが画面に収まる倍率
+function fitFactor() {
+  const img = $("viewer-img"), w = img.offsetWidth, h = img.offsetHeight;
+  if (!w || !h) return 1;
+  const rad = tf.r * Math.PI / 180, c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  return Math.min(1, innerWidth / (w * c + h * s), innerHeight / (w * s + h * c));
+}
+function applyTransform() {
+  $("viewer-img").style.transform = `translate(${tf.x}px, ${tf.y}px) rotate(${tf.r}deg) scale(${tf.s * fitFactor()})`;
+}
+function resetTransform(r = 0) {
+  Object.assign(tf, { s: 1, x: 0, y: 0, r });
+  applyTransform();
+}
+$("viewer-img").addEventListener("load", applyTransform);
+window.addEventListener("resize", applyTransform);
+
+function showAngle() {
+  const el = $("v-angle");
+  el.textContent = `${Math.round(tf.r)}°`;
+  el.hidden = false;
+  clearTimeout(angleTimer);
+  angleTimer = setTimeout(() => { el.hidden = true; }, 900);
+}
+function saveRotation() {
+  const it = state.items[state.viewer];
+  if (!it || (it.rotation || 0) === tf.r) return;
+  it.rotation = tf.r;
+  clearTimeout(rotSaveTimer);
+  const id = it.id, r = tf.r;
+  rotSaveTimer = setTimeout(() => {
+    api(`/api/items/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ rotation: r }) }).catch((err) => alert(err.message));
+  }, 300);
+}
+function setRotation(r) {
+  tf.r = normDeg(r);
+  applyTransform();
+  showAngle();
+  saveRotation();
+}
+/// 画面上の点 (px, py) を中心に倍率を変える
+function zoomAt(px, py, ns) {
+  ns = Math.min(8, Math.max(1, ns));
+  const cx = innerWidth / 2 + tf.x, cy = innerHeight / 2 + tf.y, k = ns / tf.s;
+  tf.x += (px - cx) * (1 - k);
+  tf.y += (py - cy) * (1 - k);
+  tf.s = ns;
+  if (tf.s <= 1.001) { tf.x = 0; tf.y = 0; tf.s = 1; }
+  applyTransform();
+}
+function resetOrZoom(px, py) {
+  if (transformed()) {
+    const hadRot = tf.r !== 0;
+    resetTransform(0);
+    if (hadRot) { showAngle(); saveRotation(); }
+  } else {
+    zoomAt(px, py, 2.5);
+  }
+}
+
+const ptrs = new Map();
+let gesture = null, lastTap = 0;
+function isControl(e) { return e.target.closest(".viewer-bar, .nav, button, a"); }
+function pair() {
+  const [a, b] = [...ptrs.values()];
+  return { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(b.x - a.x, b.y - a.y),
+           ang: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI };
+}
+function startGesture() {
+  if (ptrs.size >= 2) {
+    const p = pair();
+    gesture = { type: "two", p0: p, s0: tf.s, r0: tf.r, x0: tf.x, y0: tf.y, rotated: false };
+  } else if (ptrs.size === 1) {
+    const [a] = [...ptrs.values()];
+    gesture = { type: "one", sx: a.x, sy: a.y, x0: tf.x, y0: tf.y, moved: false, t: Date.now() };
+  } else {
+    gesture = null;
+  }
+}
+const vw = $("viewer");
+vw.addEventListener("pointerdown", (e) => {
+  if (isControl(e)) return;
+  vw.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  startGesture();
 });
+vw.addEventListener("pointermove", (e) => {
+  if (!ptrs.has(e.pointerId) || !gesture) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture.type === "two" && ptrs.size >= 2) {
+    const p = pair(), g = gesture;
+    const ns = Math.min(8, Math.max(1, g.s0 * p.d / Math.max(1, g.p0.d)));
+    tf.s = ns;
+    tf.x = g.x0 + (p.mx - g.p0.mx);
+    tf.y = g.y0 + (p.my - g.p0.my);
+    const dr = p.ang - g.p0.ang;
+    if (Math.abs(dr) > 3 || g.rotated) {
+      g.rotated = true;
+      tf.r = normDeg(g.r0 + dr);
+      showAngle();
+    }
+    applyTransform();
+  } else if (gesture.type === "one") {
+    const dx = e.clientX - gesture.sx, dy = e.clientY - gesture.sy;
+    if (Math.hypot(dx, dy) > 6) gesture.moved = true;
+    if (transformed()) {
+      tf.x = gesture.x0 + dx;
+      tf.y = gesture.y0 + dy;
+      applyTransform();
+    }
+  }
+});
+function endPointer(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  const g = gesture;
+  ptrs.delete(e.pointerId);
+  if (g && g.type === "two") {
+    if (tf.s <= 1.01) { tf.s = 1; tf.x = 0; tf.y = 0; applyTransform(); }
+    if (g.rotated) saveRotation();
+  } else if (g && g.type === "one") {
+    const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+    if (!g.moved) {
+      const now = Date.now();
+      if (now - lastTap < 300) { lastTap = 0; resetOrZoom(e.clientX, e.clientY); }
+      else lastTap = now;
+    } else if (!transformed()) {
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+      else if (dy > 80 && dy > Math.abs(dx)) closeViewer();
+    }
+  }
+  startGesture();
+  // 2本指から1本指に減ったときは、残った指で続けて移動できるように基準を取り直す
+}
+vw.addEventListener("pointerup", endPointer);
+vw.addEventListener("pointercancel", endPointer);
+vw.addEventListener("wheel", (e) => {
+  if (isControl(e)) return;
+  e.preventDefault();
+  if (e.shiftKey) {
+    setRotation(tf.r + (e.deltaY > 0 ? 5 : -5));
+  } else {
+    zoomAt(e.clientX, e.clientY, tf.s * Math.exp(-e.deltaY * 0.0015));
+  }
+}, { passive: false });
 
 views.flush();
 route();

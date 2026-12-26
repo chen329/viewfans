@@ -204,6 +204,7 @@ class ItemPatch(BaseModel):
     crop_x: float | None = None
     crop_y: float | None = None
     crop_zoom: float | None = None
+    rotation: float | None = None
 
 
 @app.patch("/api/items/{item_id}", dependencies=[Depends(auth)])
@@ -216,6 +217,8 @@ def patch_item(item_id: int, body: ItemPatch, c=Depends(conn)):
         c.execute("UPDATE items SET crop_y = ? WHERE id = ?", (min(max(body.crop_y, 0.0), 1.0), item_id))
     if body.crop_zoom is not None:
         c.execute("UPDATE items SET crop_zoom = ? WHERE id = ?", (min(max(body.crop_zoom, 1.0), 8.0), item_id))
+    if body.rotation is not None:
+        c.execute("UPDATE items SET rotation = ? WHERE id = ?", (round(body.rotation % 360.0, 2), item_id))
     c.commit()
     return {"ok": True}
 
@@ -374,7 +377,7 @@ def list_items(
 ):
     total = c.execute("SELECT COUNT(*) FROM items WHERE folder_id = ? AND deleted_at IS NULL", (folder_id,)).fetchone()[0]
     rows = c.execute(
-        """SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom,
+        """SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.rotation,
                   it.original_name, im.width, im.height, im.ext, it.favorited_at IS NOT NULL AS favorite
            FROM items it JOIN images im ON im.id = it.image_id
            WHERE it.folder_id = ? AND it.deleted_at IS NULL ORDER BY it.position LIMIT ? OFFSET ?""",

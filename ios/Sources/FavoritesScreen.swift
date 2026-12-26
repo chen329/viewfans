@@ -22,6 +22,7 @@ struct FavoritesScreen: View {
     /// 拡大表示の中で外したものは、閉じたときに一覧から消す
     @State private var dirty = false
     @State private var showSlideshow = false
+    @State private var saveState: PhotoSaver.State?
 
     var body: some View {
         GeometryReader { geo in
@@ -61,9 +62,14 @@ struct FavoritesScreen: View {
         .fullScreenCover(item: $viewer, onDismiss: {
             if dirty { dirty = false; Task { await load() } }
         }) { target in
-            PhotoViewer(items: items, start: target.index) { _, _ in dirty = true }
+            PhotoViewer(items: items, start: target.index, onFavorite: { _, _ in dirty = true }, onRotation: { item, deg in
+                if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].rotation = deg }
+            })
         }
-        .slideshow(isPresented: $showSlideshow, items: items)
+        .overlay(alignment: .bottom) { SaveToast(state: saveState) }
+        .slideshow(isPresented: $showSlideshow, items: items, onRotation: { item, deg in
+            if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].rotation = deg }
+        })
         .sheet(item: $cropTarget) { item in
             NavigationStack {
                 CropEditor(imageId: item.imageId, crop: Crop(item)) { crop in
@@ -150,6 +156,14 @@ struct FavoritesScreen: View {
                     if let fid = item.folderId {
                         Button("「\(item.folderName ?? "")」を開く", systemImage: "folder") {
                             Task { await open(fid) }
+                        }
+                    }
+                    Button("写真に保存", systemImage: "square.and.arrow.down") {
+                        saveState = .saving
+                        Task {
+                            saveState = await PhotoSaver.save([item])
+                            try? await Task.sleep(for: .seconds(2))
+                            saveState = nil
                         }
                     }
                     Button("表示位置を調整", systemImage: "crop") { cropTarget = item }

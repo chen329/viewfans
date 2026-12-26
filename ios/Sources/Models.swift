@@ -23,6 +23,8 @@ struct Item: Codable, Identifiable, Hashable {
     var cropX: Double
     var cropY: Double
     var cropZoom: Double?
+    /// 拡大表示での回転(度)
+    var rotation: Double?
     let originalName: String?
     let width: Int
     let height: Int

@@ -93,6 +93,8 @@ def init(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS items_favorite ON items(favorited_at) WHERE favorited_at IS NOT NULL")
     _add_column(conn, "items", "view_count INTEGER NOT NULL DEFAULT 0")
     _add_column(conn, "items", "view_seconds REAL NOT NULL DEFAULT 0")
+    # 拡大表示での回転(度、0〜360)
+    _add_column(conn, "items", "rotation REAL NOT NULL DEFAULT 0")
     # 閲覧記録の送信済みの束。再送で二重に足さないために使う
     conn.execute("CREATE TABLE IF NOT EXISTS view_batches (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
     if _add_column(conn, "folders", "sort_mode TEXT NOT NULL DEFAULT 'name'"):
@@ -300,7 +302,7 @@ def favorite_count(conn) -> int:
 def favorites(conn, offset: int, limit: int):
     """お気に入りに入れた画像。新しく入れたものが先。"""
     return conn.execute(
-        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.original_name,
+        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.rotation, it.original_name,
                    im.width, im.height, im.ext, it.folder_id, f.name AS folder_name, 1 AS favorite
             FROM items it JOIN folders f ON f.id = it.folder_id JOIN images im ON im.id = it.image_id
             WHERE {_FAVORITE_WHERE}
@@ -342,7 +344,7 @@ def ranking(conn, kind: str, limit: int):
     col = "it.view_seconds" if kind == "time" else "it.view_count"
     other = "it.view_count" if kind == "time" else "it.view_seconds"
     return conn.execute(
-        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.original_name,
+        f"""SELECT it.id, it.image_id, it.position, it.crop_x, it.crop_y, it.crop_zoom, it.rotation, it.original_name,
                    im.width, im.height, im.ext, it.folder_id, f.name AS folder_name,
                    it.favorited_at IS NOT NULL AS favorite, it.view_count, it.view_seconds
             FROM items it JOIN folders f ON f.id = it.folder_id JOIN images im ON im.id = it.image_id
